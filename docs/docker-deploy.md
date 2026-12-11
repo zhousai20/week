@@ -146,13 +146,14 @@ docker run -d \
 
 说明：
 
-- 仓库为私有仓库时，其 GHCR 镜像默认也是私有的。拉取前需先登录（在 GitHub 生成勾选 `read:packages` 权限的 PAT）：
+- 镜像已设为公开（Public），无需登录即可直接 `docker pull`。
+- 若镜像将来改回私有，拉取前需先登录（在 GitHub 生成勾选 `read:packages` 权限的 PAT）：
 
   ```bash
   echo <你的PAT> | docker login ghcr.io -u zhousai20 --password-stdin
   ```
 
-  登录一次后 `docker pull` 即可正常使用；也可在 GitHub 仓库 Packages 页面将镜像改为 Public。
+  登录一次后 `docker pull` 即可正常使用。
 - 工作流除自动触发外，也可在 GitHub 仓库的 **Actions → Docker Image → Run workflow** 手动触发。
 - 每次构建会同时生成 `latest` 与 `sha-<提交哈希>` 两个标签，便于回滚到指定版本。
 
