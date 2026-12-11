@@ -1,0 +1,62 @@
+.codebuddy/
+.workbuddy/
+
+# Local-only documents
+docs/THIRD_PARTY_LICENSES.md
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Tauri
+src-tauri/target/
+src-tauri/Cargo.lock
+src-tauri/gen/
+
+# Temporary files
+_temp/
+
+# Build output (installers & checksums)
+output/
+
+# Environment
+.env
+.env.*
+.env.local
+
+# Init scripts (one-time use)
+_init_*.bat
+
+# Local dev menu (not for upload)
+1-run_menu.bat
+build_menu.ps1
+
+# OS files
+Thumbs.db
+Desktop.ini
+
+
+NVIDIA Corporation/
+# Repo upload excludes
+sample-family.yrj
+src-update.tar.gz
