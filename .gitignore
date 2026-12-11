@@ -60,3 +60,6 @@ NVIDIA Corporation/
 # Repo upload excludes
 sample-family.yrj
 src-update.tar.gz
+
+# 示例家谱数据（不入库，仅本地构建桌面版时使用）
+src-tauri/resources/sample-family/
