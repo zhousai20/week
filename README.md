@@ -15,6 +15,7 @@
 
 ## 下载与安装
 
+- 网页版（Docker 构建与安装）：见 [docs/docker-deploy.md](./docs/docker-deploy.md)
 
 ## 致谢
 
