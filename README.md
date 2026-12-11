@@ -5,14 +5,6 @@
 
 ## 预览
 
-### 家族树
-
-![家族树](./docs/tree.jpg)
-
-### 个人信息
-
-![个人信息](./docs/personnel-information.jpg)
-
 ### 网页版首页
 
 ![网页版首页](./docs/web-home.png)
