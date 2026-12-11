@@ -41,7 +41,7 @@ export default function ProjectLoadingOverlay() {
     >
       <div className="project-loading-inner">
         <div className="project-loading-emblem" aria-hidden="true">
-          <img src="/yiranji-logo-512px.png" alt="" className="project-loading-logo" draggable={false} />
+          <img src="/week-logo.png" alt="" className="project-loading-logo" draggable={false} />
         </div>
 
         <div className="project-loading-app">Week</div>

@@ -268,7 +268,7 @@ export default function WelcomePage() {
       // 未显式选择时，回退到设置里的默认保存位置，避免"必须先选目录"的拦路提示
       const parentDir = selectedParentDir || getDefaultSaveDir();
       if (!parentDir) {
-        showCustomAlert("请选择家谱保存位置目录！（也可以在「设置 → 档案存储」里设置一个默认位置，以后就不再询问）");
+        showCustomAlert("请选择家谱保存位置目录！");
         return;
       }
       if (pwd && pwd.length < 4) {
@@ -665,8 +665,9 @@ export default function WelcomePage() {
 
       <div className="welcome-content">
         <div className="welcome-logo">
+          <img src="/week-logo.png" alt="Week" className="welcome-logo-img" draggable={false} />
           <div className="welcome-app-name">Week</div>
-          <div className="welcome-tagline">光阴在苒，世家成纪</div>
+          <div className="welcome-tagline">一脉相承，家谱自明</div>
         </div>
 
         <div className="welcome-actions">
@@ -1132,7 +1133,7 @@ export default function WelcomePage() {
               <div className="saveas-loading-overlay" role="status" aria-live="polite">
                 <div className="saveas-loading-inner">
                   <div className="saveas-loading-emblem" aria-hidden="true">
-                    <img src="/yiranji-logo-512px.png" alt="" className="saveas-loading-logo" draggable={false} />
+                    <img src="/week-logo.png" alt="" className="saveas-loading-logo" draggable={false} />
                   </div>
 
                   <div className="saveas-loading-title">

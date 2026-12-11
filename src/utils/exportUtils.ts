@@ -15,7 +15,7 @@ export const BRAND_WEBSITE = 'https://github.com/hcllmsx/yiranji';
 /** 文件元数据中的软件标识 */
 export const BRAND_AUTHOR = 'Week (Yiranji)';
 /** 品牌 logo 资源地址（public 目录） */
-export const BRAND_LOGO_URL = '/yiranji-logo-512px.png';
+export const BRAND_LOGO_URL = '/week-logo.png';
 
 // ==================== 画布定位 ====================
 

@@ -1,27 +1,19 @@
 import { useState, useEffect, useRef } from 'react';
 import { useFamilyStore } from '../store/familyStore';
 import {
-  openDevtools,
   isTauri,
   selectFilePathForSaveZip,
   writeBinaryFile,
   getAppLogs,
   openUrl,
-  selectProjectParentDir,
-  moveProjectWorkspace,
-  openInExplorer,
   webdavTest,
   webdavRemoteMeta,
-  getWorkspaceStats,
   listenWebdavPullProgress,
   listenWebdavPushProgress,
   type WebdavPullProgress,
   type RemoteSyncMeta,
-  type FolderStats,
 } from '../utils/tauri';
 import {
-  getDefaultSaveDir,
-  setDefaultSaveDir,
   getTreeLayoutMode,
   setTreeLayoutMode,
   shouldShowSampleEntry,
@@ -44,7 +36,7 @@ import { useUpdateStore } from '../store/updateStore';
 import { createAnonymizedExport, sha256 } from '../utils';
 import './SettingsPage.css';
 
-type SettingsTab = 'basic' | 'storage' | 'advanced';
+type SettingsTab = 'basic' | 'advanced';
 /** 本次运行会话内记忆选中的设置选项卡（仅在软件彻底关闭重启后才重置回 'basic'） */
 let sessionActiveTab: SettingsTab = 'basic';
 
@@ -56,7 +48,6 @@ export default function SettingsPage() {
     isAnonymized,
     toggleAnonymization,
     currentFilePath,
-    relocateProject,
     syncPushToCloud,
     syncPullFromCloud,
     webLocked,
@@ -84,19 +75,8 @@ export default function SettingsPage() {
   const [isExporting, setIsExporting] = useState(false);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
 
-  // 档案存储：新建档案的默认保存位置（全局偏好）
-  const [defaultSaveDir, setDefaultSaveDirState] = useState<string>(() => getDefaultSaveDir());
-  const [isMoving, setIsMoving] = useState(false);
-
   // 家谱树节点布局（全局偏好）：classic=经典模式，aligned=同辈齐平
   const [treeLayoutMode, setTreeLayoutModeState] = useState<TreeLayoutMode>(() => getTreeLayoutMode());
-  const [workspaceStats, setWorkspaceStats] = useState<FolderStats | null>(null);
-
-  useEffect(() => {
-    if (activeTab === 'storage' && currentFilePath && isTauri()) {
-      getWorkspaceStats(currentFilePath).then(setWorkspaceStats);
-    }
-  }, [activeTab, currentFilePath]);
   const handleTreeLayoutModeChange = (mode: TreeLayoutMode) => {
     setTreeLayoutModeState(mode);
     setTreeLayoutMode(mode);
@@ -179,10 +159,10 @@ export default function SettingsPage() {
     setToastKey(k => k + 1);
   };
 
-  // 从侧边栏「云同步」等外部链接进来时，自动切换到存储标签并滚动
+  // 从侧边栏「云同步」等外部链接进来时，自动切换到高级设置标签并滚动
   useEffect(() => {
     if (window.location.hash === '#sync-section') {
-      setActiveTab('storage');
+      setActiveTab('advanced');
       const timer = window.setTimeout(() => {
         document.getElementById('sync-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 150);
@@ -463,76 +443,6 @@ export default function SettingsPage() {
     }
   };
 
-  // ==================== 档案存储相关 ====================
-  const formatWinPath = (p: string) => {
-    if (!p) return '';
-    if (/^[a-zA-Z]:[/\\]/.test(p) || (typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows'))) {
-      return p.replace(/[/\\]+/g, '\\');
-    }
-    return p;
-  };
-
-  const handleCopyPath = async (path: string) => {
-    if (!path) return;
-    try {
-      const normalized = formatWinPath(path);
-      await navigator.clipboard.writeText(normalized);
-      showToast('路径已复制到剪贴板', 'success');
-    } catch {
-      showToast('复制失败，请手动选中路径复制', 'error');
-    }
-  };
-
-  const handleOpenFolder = async (path: string) => {
-    if (!path) return;
-    try {
-      await openInExplorer(path);
-    } catch (err: any) {
-      showToast(`打开文件夹失败：${err?.message || err}`, 'error');
-    }
-  };
-
-  const handleChooseDefaultDir = async () => {
-    try {
-      const dir = await selectProjectParentDir(defaultSaveDir || currentFilePath || null);
-      if (!dir) return;
-      setDefaultSaveDir(dir);
-      setDefaultSaveDirState(dir);
-      showToast('默认保存位置已更新', 'success');
-    } catch (err: any) {
-      showToast(`选择目录失败：${err?.message || err}`, 'error');
-    }
-  };
-
-  const handleClearDefaultDir = () => {
-    setDefaultSaveDir('');
-    setDefaultSaveDirState('');
-    showToast('已恢复为每次新建时询问位置', 'success');
-  };
-
-  const handleRelocate = async () => {
-    if (!currentFilePath || isMoving) return;
-    try {
-      const parent = await selectProjectParentDir(currentFilePath);
-      if (!parent) return;
-
-      setIsMoving(true);
-      const newPath = await moveProjectWorkspace(currentFilePath, parent);
-      await relocateProject(newPath);
-
-      if (defaultSaveDir) {
-        setDefaultSaveDir(parent);
-        setDefaultSaveDirState(parent);
-      }
-
-      showToast(`档案已迁移到：${newPath}（原目录仍保留，可手动删除）`, 'success');
-    } catch (err: any) {
-      showToast(`迁移失败：${err?.message || err}`, 'error');
-    } finally {
-      setIsMoving(false);
-    }
-  };
-
   // ==================== 多设备同步 ====================
   const cloudDir = project ? remoteDirFor(sync, ensureSyncKey(project).key) : '';
 
@@ -707,7 +617,7 @@ export default function SettingsPage() {
               <div className="saveas-loading-overlay" role="status" aria-live="polite">
                 <div className="saveas-loading-inner">
                   <div className="saveas-loading-emblem" aria-hidden="true">
-                    <img src="/yiranji-logo-512px.png" alt="" className="saveas-loading-logo" draggable={false} />
+                    <img src="/week-logo.png" alt="" className="saveas-loading-logo" draggable={false} />
                   </div>
 
                   <div className="saveas-loading-title">
@@ -792,14 +702,6 @@ export default function SettingsPage() {
           >
             <span className="settings-nav-icon">🏷️</span>
             <span className="settings-nav-label">家谱设置</span>
-          </button>
-          <button
-            type="button"
-            className={`settings-nav-item ${activeTab === 'storage' ? 'active' : ''}`}
-            onClick={() => setActiveTab('storage')}
-          >
-            <span className="settings-nav-icon">📁</span>
-            <span className="settings-nav-label">档案存储</span>
           </button>
           <button
             type="button"
@@ -919,93 +821,9 @@ export default function SettingsPage() {
               </div>
             )}
 
-            {/* 2. 档案存储与云同步 */}
-            {activeTab === 'storage' && (
+            {/* 2. 多设备云同步（原「档案存储」页已移除，同步设置并入高级设置） */}
+            {activeTab === 'advanced' && (
               <>
-                <div className="settings-section">
-                  <div className="settings-section-title settings-section-title--with-badge">
-                    <span>档案存储</span>
-                    {workspaceStats && (
-                      <span className="settings-data-version" title="当前家谱工作区占用的总磁盘空间及文件明细">
-                        当前档案大小：{formatBytes(workspaceStats.totalBytes)}（包含 {workspaceStats.fileCount} 个文件，{workspaceStats.dirCount} 个文件夹）
-                      </span>
-                    )}
-                  </div>
-                  <p className="dev-tool-desc" style={{ marginBottom: '16px' }}>
-                    家谱以文件夹形式实时保存（内含 project.yrp 与 media 照片），修改后自动写入，无需手动保存。
-                  </p>
-
-                  <div className="form-group">
-                    <label className="form-label">当前档案位置</label>
-                    <div className="path-display" title={currentFilePath || ''}>
-                      {currentFilePath ? formatWinPath(currentFilePath) : (isTauri() ? '尚未保存到本地' : '浏览器模式：数据保存在浏览器本地存储中')}
-                    </div>
-                    <div className="path-actions path-actions--between">
-                      <div className="path-actions-left">
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleCopyPath(currentFilePath || '')}
-                          disabled={!currentFilePath}
-                        >
-                          📋 复制路径
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleOpenFolder(currentFilePath || '')}
-                          disabled={!currentFilePath || !isTauri()}
-                          title={isTauri() ? '在资源管理器中打开档案所在文件夹' : '仅桌面版可用'}
-                        >
-                          📂 打开文件夹
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={handleRelocate}
-                        disabled={!currentFilePath || !isTauri() || isMoving}
-                        title={isTauri() ? '选择新的保存位置并迁移' : '仅桌面版可用'}
-                      >
-                        {isMoving ? '⏳ 正在迁移…' : '📦 迁移到新位置…'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">新建档案的默认保存位置</label>
-                    <div className="path-input-inline">
-                      <div className="path-display" title={defaultSaveDir || ''}>
-                        {defaultSaveDir ? formatWinPath(defaultSaveDir) : '未设置（每次新建档案时弹出选择框）'}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm path-inline-btn"
-                        onClick={handleChooseDefaultDir}
-                        disabled={!isTauri()}
-                        title={isTauri() ? '选择默认保存目录' : '仅桌面版可用'}
-                      >
-                        📁
-                      </button>
-                      {defaultSaveDir && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm path-inline-clear-btn"
-                          onClick={handleClearDefaultDir}
-                          title="清除默认保存位置，恢复为每次询问"
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </div>
-                    {defaultSaveDir && (
-                      <p className="form-hint" style={{ marginTop: '8px' }}>
-                        新建家谱将自动保存在：<strong style={{ color: 'var(--color-accent)' }}>{formatWinPath(defaultSaveDir)}</strong>
-                      </p>
-                    )}
-                  </div>
-                </div>
-
                 {/* 多设备云同步 */}
                 <div className="settings-section" id="sync-section">
                   <div
@@ -1384,21 +1202,6 @@ export default function SettingsPage() {
                       {isExporting ? '⏳ 正在导出...' : '📦 导出脱敏数据'}
                     </button>
                   </div>
-                </div>
-
-                {/* 调试工具卡片 */}
-                <div className="settings-section">
-                  <div className="settings-section-title">调试工具</div>
-                  <p className="dev-tool-desc" style={{ marginBottom: '14px' }}>
-                    打开内置开发人员工具（DevTools），方便排查界面异常或查看控制台报错日志。
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => openDevtools()}
-                  >
-                    🛠️ DevTools
-                  </button>
                 </div>
               </>
             )}

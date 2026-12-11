@@ -23,6 +23,22 @@
 .sidebar-header {
   padding: var(--space-5) var(--space-5) var(--space-3);
   border-bottom: 1px solid var(--color-border-light);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sidebar-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px oklch(58% 0.18 25 / 0.12);
+  user-select: none;
+}
+
+.sidebar-brand-text {
+  min-width: 0;
 }
 
 .sidebar-app-name {
@@ -31,6 +47,16 @@
   color: var(--color-accent);
   margin-bottom: var(--space-1);
   font-weight: 600;
+}
+
+.sidebar-tagline {
+  font-size: 10.5px;
+  color: var(--color-text-tertiary);
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 2px;
 }
 
 .sidebar-family-name {
@@ -435,6 +461,68 @@
   font-size: var(--text-base);
   font-weight: 600;
   color: var(--color-text-primary);
+}
+
+/* ==================== 族谱排版版式（纵向单选列表） ==================== */
+.saveas-book-formats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: var(--space-4);
+}
+
+.saveas-book-format {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.saveas-book-format:hover:not(.disabled) {
+  border-color: var(--color-accent-light);
+}
+
+.saveas-book-format.selected {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-lighter);
+}
+
+.saveas-book-format.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.saveas-book-format input[type='radio'] {
+  margin: 3px 0 0;
+  accent-color: var(--color-accent);
+  flex-shrink: 0;
+}
+
+.saveas-book-format-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.saveas-book-format-label {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.saveas-book-format.selected .saveas-book-format-label {
+  color: var(--color-accent);
+}
+
+.saveas-book-format-desc {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.5;
 }
 
 .saveas-image-format.selected .saveas-image-format-label {

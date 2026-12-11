@@ -8,6 +8,7 @@ import type { RemoteSyncMeta } from '../utils/tauri';
 import { exportTreeImage, type RenderScale } from '../utils/imageExport';
 import { exportTreeGraphHtml } from '../utils/htmlGraphExport';
 import { exportTreeHtml } from '../utils/htmlExport';
+import { exportFamilyBook, BOOK_STYLE_INFO, type BookLayoutStyle } from '../utils/bookExport';
 import { waitTreeCanvasReady } from '../utils/exportUtils';
 import MediaImportProgress from './MediaImportProgress';
 import SaveAsDialog, { type NotifyFn, type HtmlExportStyle } from './SaveAsDialog';
@@ -128,6 +129,15 @@ export default function MainLayout() {
     [familyName]
   );
 
+  // 族谱排版导出（欧式/苏式/宝塔式/牒记式/现代式）：生成可打印的族谱书册单文件
+  const handleExportBook = useCallback(
+    async (style: BookLayoutStyle, options?: { includePlaceholders?: boolean }) => {
+      const label = BOOK_STYLE_INFO[style].label;
+      return exportFamilyBook(style, `${familyName}-族谱-${label}.html`, options);
+    },
+    [familyName]
+  );
+
   // 无活动项目时（如直接访问 /tree），在 effect 中重定向，避免渲染期调用 navigate 被 React 忽略
   useEffect(() => {
     if (!project) navigate('/');
@@ -155,7 +165,7 @@ export default function MainLayout() {
             ? '档案已成功保存！'
             : serverTarget
               ? `已保存到服务器档案「${serverTarget.name}」！`
-              : '已保存到浏览器缓存；如需同步到服务器，请用「另存为 → YRJ 档案」导出后上传。',
+              : '已保存到浏览器缓存；如需同步到服务器，请用「数据导出 → YRJ 档案」导出后上传。',
           'success'
         );
       }
@@ -209,8 +219,12 @@ export default function MainLayout() {
       {/* 侧边栏 */}
       <aside className="sidebar">
         <div className="sidebar-header">
-          <div className="sidebar-app-name">Week</div>
-          <div className="sidebar-family-name">{project.meta.familyName}</div>
+          <img src="/week-logo.png" alt="Week" className="sidebar-logo" draggable={false} />
+          <div className="sidebar-brand-text">
+            <div className="sidebar-app-name">Week</div>
+            <div className="sidebar-tagline">一脉相承，家谱自明</div>
+            <div className="sidebar-family-name">{project.meta.familyName}</div>
+          </div>
         </div>
 
         <nav className="sidebar-nav">
@@ -251,10 +265,10 @@ export default function MainLayout() {
             <span>保存档案</span>
           </button>
 
-          {/* 另存为：桌面版弹原生保存对话框，网页版直接下载文件 */}
+          {/* 数据导出：桌面版弹原生保存对话框，网页版直接下载文件 */}
           <button className="sidebar-nav-item nav-item-saveas" onClick={handleSaveAs}>
             <span className="nav-icon">📤</span>
-            <span>另存为...</span>
+            <span>数据导出</span>
           </button>
 
           <button className="sidebar-nav-item nav-item-home" onClick={handleClose}>
@@ -349,7 +363,7 @@ export default function MainLayout() {
       {/* 旧版档案升级提示（断过关系才会弹） */}
       <DataMigrationDialog />
 
-      {/* 另存为格式选择弹窗 */}
+      {/* 数据导出弹窗 */}
       <SaveAsDialog
         open={saveAsOpen}
         familyName={familyName}
@@ -357,6 +371,7 @@ export default function MainLayout() {
         onExportYrj={saveProjectAs}
         onExportImage={handleExportImage}
         onExportHtml={handleExportHtml}
+        onExportBook={handleExportBook}
         notify={notify}
       />
 

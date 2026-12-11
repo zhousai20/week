@@ -58,6 +58,16 @@
   margin-bottom: var(--space-4);
 }
 
+.welcome-logo-img {
+  width: 96px;
+  height: 96px;
+  display: block;
+  margin: 0 auto var(--space-5);
+  border-radius: 22px;
+  box-shadow: 0 8px 24px oklch(58% 0.18 25 / 0.16);
+  user-select: none;
+}
+
 .welcome-app-name {
   font-family: var(--font-display);
   font-size: 4rem;
@@ -514,6 +524,13 @@
   .welcome-app-name {
     font-size: 2.75rem;
     letter-spacing: 0.1em;
+  }
+
+  .welcome-logo-img {
+    width: 72px;
+    height: 72px;
+    border-radius: 18px;
+    margin-bottom: var(--space-3);
   }
 
   .welcome-tagline {
