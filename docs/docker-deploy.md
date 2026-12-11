@@ -124,6 +124,38 @@ services:
 docker compose up -d --build
 ```
 
+## ARM 架构与预构建镜像（GHCR）
+
+构建所用的基础镜像（`node:22-alpine`、`nginx:alpine`）均原生支持 arm64，因此：
+
+- **源码构建**：在 ARM 设备（ARM NAS、树莓派等）上直接执行本文档的 `docker build -t week:latest .` 即可；x86 上构建的镜像不能直接用于 ARM，反之亦然。
+- **预构建镜像**：仓库配置了 GitHub Actions 工作流（`.github/workflows/docker.yml`），推送 `main` 分支改动后自动构建 **linux/amd64 与 linux/arm64 双架构**镜像并发布到 GitHub 容器镜像库（GHCR）。ARM 与 x86 设备都可以直接拉取同一地址，Docker 会自动选择对应架构。
+
+在目标设备上直接拉取运行（以 ARM NAS 为例）：
+
+```bash
+docker pull ghcr.io/zhousai20/week:latest
+
+docker run -d \
+  --name week \
+  --restart unless-stopped \
+  -p 99:80 \
+  -v /hdd/share/week:/usr/share/nginx/html/data \
+  ghcr.io/zhousai20/week:latest
+```
+
+说明：
+
+- 仓库为私有仓库时，其 GHCR 镜像默认也是私有的。拉取前需先登录（在 GitHub 生成勾选 `read:packages` 权限的 PAT）：
+
+  ```bash
+  echo <你的PAT> | docker login ghcr.io -u zhousai20 --password-stdin
+  ```
+
+  登录一次后 `docker pull` 即可正常使用；也可在 GitHub 仓库 Packages 页面将镜像改为 Public。
+- 工作流除自动触发外，也可在 GitHub 仓库的 **Actions → Docker Image → Run workflow** 手动触发。
+- 每次构建会同时生成 `latest` 与 `sha-<提交哈希>` 两个标签，便于回滚到指定版本。
+
 ## 运维与排查
 
 - 查看日志：`docker logs -f week`
