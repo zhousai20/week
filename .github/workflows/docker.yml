@@ -24,6 +24,7 @@ on:
       - 'tsconfig*.json'
       - 'nginx.conf'
       - 'Dockerfile'
+      - 'scripts/**'
       - '.github/workflows/docker.yml'
     tags:
       - 'v*'
