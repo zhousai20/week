@@ -828,7 +828,8 @@
   }
 
   /* iOS Safari 会在聚焦字号小于 16px 的输入框时自动放大整页，导致编辑页顶部/底部工具栏被挤出屏幕。
-     与主视角搜索框（TreePage.css）同理，触屏/窄屏下把所有可编辑控件统一提到 16px。 */
+     主视角搜索框（TreePage.css）已直接设为 1rem；编辑页控件被页面样式覆盖得更小，
+     这里在触屏/窄屏下把所有可编辑控件统一提到 16px。 */
   .person-edit-page input:not([type="checkbox"]):not([type="radio"]),
   .person-edit-page select,
   .person-edit-page textarea {

@@ -1075,4 +1075,18 @@
     border-top: 1px solid var(--color-border-light);
     overflow-y: visible;
   }
+
+  /* iOS Safari 聚焦字号小于 16px 的输入框会整页放大；照片/视频/音频备注弹窗手机端最常用 */
+  .lightbox-form-textarea,
+  .lightbox-form-input {
+    font-size: 16px;
+  }
+}
+
+/* 触屏设备（含宽度大于 768px 的 iPad）同样需要规避 iOS Safari 聚焦小字号输入框的自动放大 */
+@media (pointer: coarse) {
+  .lightbox-form-textarea,
+  .lightbox-form-input {
+    font-size: 16px;
+  }
 }

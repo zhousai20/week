@@ -2681,7 +2681,8 @@ function TreePageContent() {
       if (activeElement instanceof HTMLElement && activeElement.closest('.perspective-picker')) {
         activeElement.blur();
       }
-      // 手机屏幕较窄，切换主视角后保持整棵树完整显示，避免放大到溢出屏幕
+      // 手机屏幕较窄，切换主视角后等节点重建完再聚焦（见下方 pendingMobileFitRef 的 effect），
+      // 用窄屏专用缩放 MOBILE_FOCUS_ZOOM 兼顾聚焦与上下文，避免放大到溢出屏幕
       if (window.matchMedia('(max-width: 768px)').matches) {
         pendingMobileFitRef.current = personId;
         return;

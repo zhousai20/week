@@ -940,3 +940,16 @@
     align-items: stretch;
   }
 }
+
+/* 密码验证弹窗输入框：显式锁定 16px，防止后续样式覆盖成小字号后被 iOS Safari 聚焦放大 */
+@media (max-width: 768px) {
+  .custom-dialog-password .form-input {
+    font-size: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  .custom-dialog-password .form-input {
+    font-size: 16px;
+  }
+}

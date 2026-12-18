@@ -433,4 +433,16 @@
   .person-card-add {
     min-height: 140px;
   }
+
+  /* iOS Safari 聚焦字号小于 16px 的下拉框会整页放大；成员列表排序下拉 */
+  .persons-sort-select {
+    font-size: 16px;
+  }
+}
+
+/* 触屏设备（含宽度大于 768px 的 iPad）同样需要规避 iOS Safari 聚焦小字号输入框的自动放大 */
+@media (pointer: coarse) {
+  .persons-sort-select {
+    font-size: 16px;
+  }
 }
