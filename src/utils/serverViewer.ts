@@ -186,23 +186,26 @@ export async function sealTextForWrite(
 }
 
 /**
- * 换解密口令时把服务器上已有的文本数据一并换钥：工程数据、历史版本、操作日志
- * 都用旧口令解开、新口令重新密封（新口令为空表示取消加密，写回明文）。
- * 任一文件解不开就整体中断，避免档案变成一半新一半旧的混合状态。
- * 单文件 .yrj 档案由容器自带的口令保护，这里不需要处理。
+ * 换解密口令时重写服务器上的文本数据，返回各类文件的处理数量。
+ *
+ * 换钥只针对「持续读写」的两份：project.yrp 与 logs.json——它们必须跟新口令一致，
+ * 否则新口令打不开当前档案。**已密封的历史版本一律原样保留**：历史是快照，
+ * 跟着换钥没有好处，却有明确坏处——拿到解锁状态的人一改口令，旧历史就被改写成
+ * 只有新口令能开，等于借改口令把历史清掉；不重密封，历史就仍然绑定在它当时的
+ * 口令上，知情人随时解得开。明文的历史版本（加密启用前的老快照）补密封，别在
+ * 密文档案旁边留明文口。取消口令时也不删旧密文，只是它们需要当时的口令才能打开。
  */
 export async function resealServerArchive(
   target: ServerTarget,
   oldPassword: string,
   newPassword: string | null
-): Promise<{ resealed: number; droppedHistory: number }> {
-  if (target.kind !== 'dir') return { resealed: 0, droppedHistory: 0 };
+): Promise<{ resealed: number; sealedHistory: number; keptHistory: number }> {
+  if (target.kind !== 'dir') return { resealed: 0, sealedHistory: 0, keptHistory: 0 };
   const dirUrl = serverDirUrl(target.name);
   const versions = await listHistoryVersions(dirUrl);
 
-  const targets: string[] = [dirUrl + 'project.yrp', dirUrl + 'logs.json', ...versions.map((v) => v.url)];
   let resealed = 0;
-  for (const url of targets) {
+  for (const url of [dirUrl + 'project.yrp', dirUrl + 'logs.json']) {
     let res: Response;
     try {
       res = await fetch(url, { cache: 'no-store' });
@@ -231,22 +234,31 @@ export async function resealServerArchive(
     resealed++;
   }
 
-  // 取消口令后，旧口令密封的历史版本再也解不开，留着只会让历史弹窗报错
-  let droppedHistory = 0;
-  if (!newPassword) {
-    for (const v of versions) {
-      try {
-        const res = await fetch(v.url, { method: 'DELETE' });
-        if (res.ok) droppedHistory++;
-      } catch {
-        // 删除失败不影响口令已改这件事，下次保存的清理逻辑会补
+  let sealedHistory = 0;
+  let keptHistory = 0;
+  for (const v of versions) {
+    try {
+      const res = await fetch(v.url, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const raw = new Uint8Array(await res.arrayBuffer());
+      if (isSealed(raw)) {
+        keptHistory++;
+        continue;
       }
+      if (!newPassword) {
+        keptHistory++;
+        continue;
+      }
+      await putBytes(v.url, await sealBytes(target.name, raw as Uint8Array<ArrayBuffer>, newPassword));
+      sealedHistory++;
+    } catch {
+      // 单个历史版本处理失败不影响口令已改这件事，下次保存的快照逻辑仍会密封
     }
   }
 
   if (newPassword) rememberArchivePassword(target.name, newPassword);
   else forgetArchivePassword(target.name);
-  return { resealed, droppedHistory };
+  return { resealed, sealedHistory, keptHistory };
 }
 
 function rewriteMediaPaths(project: FamilyProject, resolve: (value: string) => string): void {
@@ -652,26 +664,42 @@ async function packProjectForSave(
   return { packed, media, freshMedia };
 }
 
-/** 保存前把服务器上当前的 project.yrp 留存为历史版本，并按时间桶清理多余快照 */
-async function snapshotHistoryBeforeSave(dirName: string, dirUrl: string, newYrpBytes: Uint8Array): Promise<void> {
+/**
+ * 保存前把服务器上当前的 project.yrp 留存为历史版本，并按时间桶清理多余快照。
+ * 档案要求加密时留存副本也必须是密文：正常情况服务器上的旧文件本来就是密文，
+ * 原样留存即可；只有「旧文件还是明文、而档案已启用只读密码」这个转换窗口
+ * （刚设口令的那次保存、或换钥中途失败）需要先密封再写，密封不了就跳过留存，
+ * 绝不在密文档案旁边留一份可直接读出的旧家谱。
+ */
+async function snapshotHistoryBeforeSave(
+  dirName: string,
+  dirUrl: string,
+  newYrpBytes: Uint8Array,
+  viewPasswordHash?: string,
+  password?: string
+): Promise<void> {
   try {
     const res = await fetch(dirUrl + 'project.yrp', { cache: 'no-store' });
     if (!res.ok) return;
     const oldBytes = new Uint8Array(await res.arrayBuffer());
     // 密文档案每次密封的 salt/iv 都不同，内容比较要在明文之间做，留存仍保存原密文
     let compareBase: Uint8Array = oldBytes;
+    let storeBytes: Uint8Array = oldBytes;
     if (isSealed(oldBytes)) {
       try {
         compareBase = await openSealedBytes(oldBytes, archivePassword(dirName));
       } catch {
         compareBase = oldBytes;
       }
+    } else if (archiveRequiresEncryption(viewPasswordHash)) {
+      // 明文旧内容 + 档案已要求加密：密封后才允许进历史目录
+      storeBytes = await sealTextForWrite(dirName, viewPasswordHash, oldBytes, password);
     }
     if (bytesEqual(compareBase, newYrpBytes)) return;
     let ts = Date.parse(res.headers.get('Last-Modified') || '');
     if (!Number.isFinite(ts) || ts <= 0) ts = Date.now();
     if (ts > Date.now()) ts = Date.now();
-    await putBytes(dirUrl + HISTORY_DIR + `v-${ts}.yrp`, oldBytes);
+    await putBytes(dirUrl + HISTORY_DIR + `v-${ts}.yrp`, storeBytes);
     await pruneHistoryVersions(dirUrl);
   } catch (err) {
     // 历史版本只是兜底，失败不影响正常保存
@@ -740,7 +768,7 @@ export async function saveServerProject(
 
   // 工程数据：覆盖前先把旧版本存入历史版本
   const yrpBytes = encodeYrp(packed);
-  await snapshotHistoryBeforeSave(target.name, dirUrl, yrpBytes);
+  await snapshotHistoryBeforeSave(target.name, dirUrl, yrpBytes, packed.meta?.viewPasswordHash, password);
   // 密封只用「解密口令」（打开档案时存进保活），不能用传进来的编辑密码，
   // 否则编辑后写回的密文换了一把钥匙，下次用解密口令反而打不开。
   await putBytes(
@@ -995,9 +1023,34 @@ export async function fetchServerHistoryInfo(entry: ServerProjectEntry): Promise
   };
 }
 
+/**
+ * 读取历史版本快照的明文。历史可能密封在旧一代表口令下（改口令时刻意不重密封），
+ * 所以先试本机保活口令，再试用户现填的口令；**解开成功也不写回保活**——旧口令一旦
+ * 被当作当前解密口令，下一次自动保存就按它重新密封，档案会被换成另一把钥匙锁死。
+ */
+async function fetchHistoryBytes(url: string, dirName: string, password?: string): Promise<Uint8Array> {
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`);
+  const raw = new Uint8Array(await res.arrayBuffer());
+  if (!isSealed(raw)) return raw;
+  const candidates = [...new Set([archivePassword(dirName), password].filter((c): c is string => !!c))];
+  for (const candidate of candidates) {
+    try {
+      return await openSealedBytes(raw, candidate);
+    } catch {
+      // 这把不对，试下一个候选
+    }
+  }
+  throw new Error(ARCHIVE_DECRYPT_ERROR);
+}
+
 /** 读取某个历史版本用于只读预览（媒体改写到服务器 URL） */
-export async function loadServerHistoryVersion(dirName: string, versionUrl: string): Promise<FamilyProject> {
-  const bytes = (await fetchArchiveBytes(versionUrl, dirName)).bytes;
+export async function loadServerHistoryVersion(
+  dirName: string,
+  versionUrl: string,
+  password?: string
+): Promise<FamilyProject> {
+  const bytes = await fetchHistoryBytes(versionUrl, dirName, password);
   if (!isYrpMagic(bytes)) throw new Error('历史版本文件头无效');
   const project = JSON.parse(new TextDecoder().decode(bytes.slice(YRP_HEADER_SIZE))) as FamilyProject;
   if (!project.meta || !project.persons) throw new Error('不是有效的谱脉家谱档案');
@@ -1008,20 +1061,42 @@ export async function loadServerHistoryVersion(dirName: string, versionUrl: stri
 /**
  * 恢复到历史版本：先把当前版本存入历史（保证恢复本身也可回退），
  * 再把选中版本写回 project.yrp 并更新 sync.json。返回恢复后的工程（媒体为服务器 URL）。
+ * 恢复的是当年的内容，不是当年的口令：口令字段一律沿用服务器当前档案的，
+ * 否则把旧版本写回去会连同哈希一起回退，档案就换成旧钥匙锁死了。
  */
-export async function restoreServerHistoryVersion(dirName: string, versionUrl: string): Promise<FamilyProject> {
-  const bytes = (await fetchArchiveBytes(versionUrl, dirName)).bytes;
+export async function restoreServerHistoryVersion(
+  dirName: string,
+  versionUrl: string,
+  password?: string
+): Promise<FamilyProject> {
+  const bytes = await fetchHistoryBytes(versionUrl, dirName, password);
   if (!isYrpMagic(bytes)) throw new Error('历史版本文件头无效');
   const parsed = JSON.parse(new TextDecoder().decode(bytes.slice(YRP_HEADER_SIZE))) as FamilyProject;
   if (!parsed.meta || !parsed.persons) throw new Error('不是有效的谱脉家谱档案');
 
+  const dirUrl = serverDirUrl(dirName);
+  let currentMeta: FamilyProject['meta'] | undefined;
+  try {
+    const cur = await fetchArchiveBytes(dirUrl + 'project.yrp', dirName, undefined, true);
+    if (cur.bytes.length && isYrpMagic(cur.bytes)) {
+      currentMeta = (JSON.parse(new TextDecoder().decode(cur.bytes.slice(YRP_HEADER_SIZE))) as FamilyProject).meta;
+    }
+  } catch {
+    // 读不到当前档案时按快照自带的口令字段处理，不阻断恢复
+  }
+
   const restored: FamilyProject = {
     ...parsed,
-    meta: { ...parsed.meta, updatedAt: new Date().toISOString() },
+    meta: {
+      ...parsed.meta,
+      updatedAt: new Date().toISOString(),
+      viewPasswordHash: currentMeta ? currentMeta.viewPasswordHash : parsed.meta.viewPasswordHash,
+      hasPassword: currentMeta ? currentMeta.hasPassword : parsed.meta.hasPassword,
+      passwordHash: currentMeta ? currentMeta.passwordHash : parsed.meta.passwordHash,
+    },
   };
   const yrpBytes = encodeYrp(restored);
-  const dirUrl = serverDirUrl(dirName);
-  await snapshotHistoryBeforeSave(dirName, dirUrl, yrpBytes);
+  await snapshotHistoryBeforeSave(dirName, dirUrl, yrpBytes, restored.meta?.viewPasswordHash);
   await putBytes(
     dirUrl + 'project.yrp',
     await sealTextForWrite(dirName, restored.meta?.viewPasswordHash, yrpBytes)

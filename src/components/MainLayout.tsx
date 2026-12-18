@@ -298,7 +298,7 @@ export default function MainLayout() {
     try {
       const { restoreServerHistoryVersion } = await import('../utils/serverViewer');
       const preview = historyPreview;
-      const restored = await restoreServerHistoryVersion(preview.dirName, preview.versionUrl);
+      const restored = await restoreServerHistoryVersion(preview.dirName, preview.versionUrl, preview.keyPassword);
       const hasEditPassword = !!restored.meta.hasPassword && !!restored.meta.passwordHash;
       if (!isTauri() && hasEditPassword) {
         grantWebUnlock(webUnlockScope(restored.meta.familyName, preview.dirName));

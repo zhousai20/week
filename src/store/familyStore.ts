@@ -300,6 +300,8 @@ export interface HistoryPreview {
   ts: number;
   /** 历史版本快照文件 URL */
   versionUrl: string;
+  /** 预览时现填的旧解密口令（改过只读密码的旧版本用），恢复时要带上同一把 */
+  keyPassword?: string;
 }
 
 interface FamilyStore {

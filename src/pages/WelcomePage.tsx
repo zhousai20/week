@@ -96,6 +96,9 @@ export default function WelcomePage() {
   const [historySelected, setHistorySelected] = useState<ServerHistorySlot | null>(null);
   const [historyPwd, setHistoryPwd] = useState('');
   const [historyPwdErr, setHistoryPwdErr] = useState('');
+  // 改过只读密码后，旧历史版本仍密封在旧口令下：需要单独输入该版本的解密口令
+  const [historyKeyNeeded, setHistoryKeyNeeded] = useState(false);
+  const [historyKey, setHistoryKey] = useState('');
   const [historyBusy, setHistoryBusy] = useState(false);
 
   // 首页导入 GEDCOM（.ged）
@@ -269,6 +272,8 @@ export default function WelcomePage() {
     setHistorySelected(null);
     setHistoryPwd('');
     setHistoryPwdErr('');
+    setHistoryKeyNeeded(false);
+    setHistoryKey('');
   };
 
   const openHistoryModal = async (entry: ServerProjectEntry) => {
@@ -280,6 +285,8 @@ export default function WelcomePage() {
     setHistoryPwdErr('');
     setHistoryEditHash(undefined);
     setHistoryFamilyName('');
+    setHistoryKeyNeeded(false);
+    setHistoryKey('');
     setHistoryLoading(true);
     try {
       const info = await fetchServerHistoryInfo(entry);
@@ -300,13 +307,15 @@ export default function WelcomePage() {
       setHistorySelected(slot);
       setHistoryPwd('');
       setHistoryPwdErr('');
+      setHistoryKeyNeeded(false);
+      setHistoryKey('');
       return;
     }
     void enterHistoryPreview(slot);
   };
 
   // 校验编辑密码后加载历史版本，以只读方式打开家谱树进行预览
-  const enterHistoryPreview = async (slot: ServerHistorySlot, pwd?: string) => {
+  const enterHistoryPreview = async (slot: ServerHistorySlot, pwd?: string, key?: string) => {
     if (!historyEntry || !slot.version || historyBusy) return;
     setHistoryBusy(true);
     setHistoryPwdErr('');
@@ -325,7 +334,7 @@ export default function WelcomePage() {
         }
       }
       const dirName = historyEntry.fileName;
-      const project = await loadServerHistoryVersion(dirName, slot.version.url);
+      const project = await loadServerHistoryVersion(dirName, slot.version.url, key);
       // 已通过编辑密码校验：记录解锁状态（与直接打开档案一致）
       if (historyEditHash) {
         grantWebUnlock(webUnlockScope(historyFamilyName || project.meta.familyName, dirName));
@@ -336,6 +345,7 @@ export default function WelcomePage() {
         slotLabel: slot.label,
         ts: slot.version.ts,
         versionUrl: slot.version.url,
+        keyPassword: key || undefined,
       });
       const versionTime = new Date(slot.version.ts).toLocaleString();
       resetHistoryModal();
@@ -346,7 +356,16 @@ export default function WelcomePage() {
       );
       navigate('/tree');
     } catch (e: any) {
-      setHistoryPwdErr(`加载历史版本失败：${e?.message || e}`);
+      if (e?.message === 'PASSWORD_REQUIRED_OR_INCORRECT') {
+        // 本机保活的口令解不开：这份快照密封在改密码之前的旧口令下，留着不重密封，
+        // 所以要请用户输入当时的只读密码（保住历史不被改口令的人清掉）
+        setHistorySelected(slot);
+        setHistoryKeyNeeded(true);
+        setHistoryKey('');
+        setHistoryPwdErr('该版本密封在旧的解密口令下，请输入改密码之前的只读密码。');
+      } else {
+        setHistoryPwdErr(`加载历史版本失败：${e?.message || e}`);
+      }
     } finally {
       setHistoryBusy(false);
     }
@@ -1288,27 +1307,54 @@ export default function WelcomePage() {
                       </div>
                     ))}
                   </div>
-                  {historySelected && historySelected.version && (
+                  {historySelected && historySelected.version && (historyEditHash || historyKeyNeeded) && (
                     <div className="history-pwd-box">
-                      <label className="form-label">
-                        预览「{historySelected.label}」（{new Date(historySelected.version.ts).toLocaleString()}）需要输入该家谱的编辑密码：
-                      </label>
-                      <input
-                        type="password"
-                        className="form-input"
-                        placeholder="编辑密码"
-                        autoFocus
-                        value={historyPwd}
-                        onChange={(e) => {
-                          setHistoryPwd(e.target.value);
-                          setHistoryPwdErr('');
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && historyPwd.trim()) {
-                            void enterHistoryPreview(historySelected, historyPwd.trim());
-                          }
-                        }}
-                      />
+                      {historyEditHash && (
+                        <>
+                          <label className="form-label">
+                            预览「{historySelected.label}」（{new Date(historySelected.version.ts).toLocaleString()}）需要输入该家谱的编辑密码：
+                          </label>
+                          <input
+                            type="password"
+                            className="form-input"
+                            placeholder="编辑密码"
+                            autoFocus={!historyKeyNeeded}
+                            value={historyPwd}
+                            onChange={(e) => {
+                              setHistoryPwd(e.target.value);
+                              setHistoryPwdErr('');
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && historyPwd.trim() && (!historyKeyNeeded || historyKey.trim())) {
+                                void enterHistoryPreview(historySelected, historyPwd.trim(), historyKey.trim() || undefined);
+                              }
+                            }}
+                          />
+                        </>
+                      )}
+                      {historyKeyNeeded && (
+                        <>
+                          <label className="form-label" style={{ marginTop: historyEditHash ? 10 : 0 }}>
+                            该版本密封在旧的解密口令下，请输入改密码之前的只读密码：
+                          </label>
+                          <input
+                            type="password"
+                            className="form-input"
+                            placeholder="解密口令"
+                            autoFocus={!historyEditHash}
+                            value={historyKey}
+                            onChange={(e) => {
+                              setHistoryKey(e.target.value);
+                              setHistoryPwdErr('');
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && historyKey.trim() && (!historyEditHash || historyPwd.trim())) {
+                                void enterHistoryPreview(historySelected, historyPwd.trim(), historyKey.trim());
+                              }
+                            }}
+                          />
+                        </>
+                      )}
                       {historyPwdErr && (
                         <div className="form-hint" style={{ color: 'red', marginTop: '6px' }}>
                           {historyPwdErr}
@@ -1323,6 +1369,8 @@ export default function WelcomePage() {
                             setHistorySelected(null);
                             setHistoryPwd('');
                             setHistoryPwdErr('');
+                            setHistoryKeyNeeded(false);
+                            setHistoryKey('');
                           }}
                         >
                           取消
@@ -1330,8 +1378,12 @@ export default function WelcomePage() {
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          disabled={!historyPwd.trim() || historyBusy}
-                          onClick={() => void enterHistoryPreview(historySelected, historyPwd.trim())}
+                          disabled={
+                            historyBusy ||
+                            (!!historyEditHash && !historyPwd.trim()) ||
+                            (historyKeyNeeded && !historyKey.trim())
+                          }
+                          onClick={() => void enterHistoryPreview(historySelected, historyPwd.trim(), historyKey.trim() || undefined)}
                         >
                           {historyBusy ? '验证中…' : '确定并只读预览'}
                         </button>
