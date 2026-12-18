@@ -327,8 +327,56 @@ function aesGcmDecrypt(key: Uint8Array, iv: Uint8Array, cipherWithTag: Uint8Arra
 
 // ==================== 对外接口 ====================
 
-async function deriveKeyBytes(password: string, salt: Uint8Array): Promise<Uint8Array> {
-  return pbkdf2Sha256(new TextEncoder().encode(password), salt, PBKDF2_ITERATIONS, AES_KEY_LEN);
+/** 派生结果：HTTP 部署下没有 crypto.subtle，缓存的是纯 JS 算出的密钥字节 */
+interface DerivedKey {
+  subtleKey?: CryptoKey;
+  bytes?: Uint8Array;
+}
+
+const keyCache = new Map<string, DerivedKey>();
+const KEY_CACHE_LIMIT = 8;
+
+/**
+ * 口令 + salt 相同的派生结果复用：档案保存是高频操作（autoSave），
+ * 每次都跑满 PBKDF2 轮数会在手机上明显卡顿。
+ */
+async function deriveYrjKey(
+  password: string,
+  salt: Uint8Array<ArrayBuffer>,
+  iterations: number,
+  subtle: SubtleCrypto | null
+): Promise<DerivedKey> {
+  const cacheId = `${iterations}|${subtle ? 'w' : 'j'}|${password}|${Array.from(salt)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')}`;
+  const cached = keyCache.get(cacheId);
+  if (cached) {
+    keyCache.delete(cacheId);
+    keyCache.set(cacheId, cached);
+    return cached;
+  }
+
+  let derived: DerivedKey;
+  if (subtle) {
+    const baseKey = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, [
+      'deriveKey',
+    ]);
+    derived = {
+      subtleKey: await subtle.deriveKey(
+        { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      ),
+    };
+  } else {
+    derived = { bytes: pbkdf2Sha256(new TextEncoder().encode(password), salt, iterations, AES_KEY_LEN) };
+  }
+
+  if (keyCache.size >= KEY_CACHE_LIMIT) keyCache.delete(keyCache.keys().next().value as string);
+  keyCache.set(cacheId, derived);
+  return derived;
 }
 
 /** PBKDF2 + AES-256-GCM 加密，返回密文（末尾含 16 字节认证标签） */
@@ -336,25 +384,16 @@ export async function yrjEncryptGcm(
   password: string,
   salt: Uint8Array<ArrayBuffer>,
   iv: Uint8Array<ArrayBuffer>,
-  plaintext: Uint8Array<ArrayBuffer>
+  plaintext: Uint8Array<ArrayBuffer>,
+  iterations = PBKDF2_ITERATIONS
 ): Promise<Uint8Array> {
   const subtle = getSubtle();
-  if (subtle) {
-    const baseKey = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, [
-      'deriveKey',
-    ]);
-    const key = await subtle.deriveKey(
-      { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
-      baseKey,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['encrypt']
-    );
-    const cipher = await subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  const { subtleKey, bytes } = await deriveYrjKey(password, salt, iterations, subtle);
+  if (subtle && subtleKey) {
+    const cipher = await subtle.encrypt({ name: 'AES-GCM', iv }, subtleKey, plaintext);
     return new Uint8Array(cipher);
   }
-  const keyBytes = await deriveKeyBytes(password, salt);
-  return aesGcmEncrypt(keyBytes, iv, plaintext);
+  return aesGcmEncrypt(bytes!, iv, plaintext);
 }
 
 /** PBKDF2 + AES-256-GCM 解密，认证失败时抛出异常 */
@@ -362,23 +401,14 @@ export async function yrjDecryptGcm(
   password: string,
   salt: Uint8Array<ArrayBuffer>,
   iv: Uint8Array<ArrayBuffer>,
-  cipherWithTag: Uint8Array<ArrayBuffer>
+  cipherWithTag: Uint8Array<ArrayBuffer>,
+  iterations = PBKDF2_ITERATIONS
 ): Promise<Uint8Array> {
   const subtle = getSubtle();
-  if (subtle) {
-    const baseKey = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, [
-      'deriveKey',
-    ]);
-    const key = await subtle.deriveKey(
-      { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
-      baseKey,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['decrypt']
-    );
-    const plain = await subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherWithTag);
+  const { subtleKey, bytes } = await deriveYrjKey(password, salt, iterations, subtle);
+  if (subtle && subtleKey) {
+    const plain = await subtle.decrypt({ name: 'AES-GCM', iv }, subtleKey, cipherWithTag);
     return new Uint8Array(plain);
   }
-  const keyBytes = await deriveKeyBytes(password, salt);
-  return aesGcmDecrypt(keyBytes, iv, cipherWithTag);
+  return aesGcmDecrypt(bytes!, iv, cipherWithTag);
 }

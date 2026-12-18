@@ -29,7 +29,8 @@ import {
 } from '../utils/tauri';
 import { rebaseMediaPathsToWorkspace } from '../utils/projectPortable';
 import { recordAuditLog } from '../utils/auditLog';
-import { createServerProjectDir, type ServerTarget } from '../utils/serverViewer';
+import { createServerProjectDir, resealServerArchive, type ServerTarget } from '../utils/serverViewer';
+import { archivePassword, forgetArchivePassword, rememberArchivePassword } from '../utils/archiveCrypto';
 import { saveRecentProjectsList } from '../utils/appSettings';
 import { migrateProjectData, type MigrationReport } from '../utils/dataMigration';
 import {
@@ -362,7 +363,7 @@ interface FamilyStore {
   updateMeta: (updates: Partial<FamilyMeta>) => void;
   changeProjectPassword: (newPassword: string | null) => Promise<void>;
   /** 设置只读密码：网页端打开家谱时校验；传 null 取消 */
-  changeViewPassword: (newPassword: string | null) => Promise<void>;
+  changeViewPassword: (newPassword: string | null, oldPassword?: string) => Promise<void>;
 
   // 人员操作
   addPerson: (personData?: Partial<Person>) => string;
@@ -1058,12 +1059,21 @@ export const useFamilyStore = create<FamilyStore>((set, get) => ({
     writeAudit(get, action, content);
   },
 
-  changeViewPassword: async (newPassword: string | null) => {
-    const { project, currentProjectId } = get();
+  changeViewPassword: async (newPassword: string | null, oldPassword?: string) => {
+    const { project, currentProjectId, serverTarget } = get();
     if (!project || !currentProjectId) return;
 
     const hadViewPassword = !!project.meta.viewPasswordHash;
     const viewPasswordHash = newPassword ? await sha256(newPassword) : undefined;
+
+    // 只读密码即服务器档案的解密口令：口令一换，服务器上已有的工程数据、历史版本、
+    // 操作日志必须同步换钥，否则新口令解不开旧密文。换钥失败就整体中止，不改哈希。
+    if (!isTauri() && serverTarget?.kind === 'dir' && serverTarget.name) {
+      const current = archivePassword(serverTarget.name) || oldPassword || '';
+      await resealServerArchive(serverTarget, current, newPassword);
+      if (!newPassword) forgetArchivePassword(serverTarget.name);
+      else rememberArchivePassword(serverTarget.name, newPassword);
+    }
 
     const updatedProject = {
       ...project,

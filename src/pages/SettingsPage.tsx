@@ -73,6 +73,8 @@ export default function SettingsPage() {
   const [viewPassword, setViewPassword] = useState('');
   const [confirmViewPassword, setConfirmViewPassword] = useState('');
   const [showViewPasswordSection, setShowViewPasswordSection] = useState(false);
+  // 通过身份校验时输入的口令，用于换解密口令时重新密封服务器数据
+  const ownerPasswordRef = useRef('');
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
@@ -175,7 +177,12 @@ export default function SettingsPage() {
     let timer: number | null = null;
     const applyHash = () => {
       const hash = window.location.hash;
-      if (hash === '#sync-section' || hash === '#cleanup-section' || hash === '#audit-log-section') {
+      if (
+        hash === '#sync-section' ||
+        hash === '#cleanup-section' ||
+        hash === '#audit-log-section' ||
+        hash === '#password-section'
+      ) {
         setActiveTab('advanced');
         const targetId = hash === '#sync-section' ? 'cleanup-section' : hash.slice(1);
         if (timer) window.clearTimeout(timer);
@@ -350,6 +357,8 @@ export default function SettingsPage() {
   /** 管理只读密码时的身份校验：优先用编辑密码，没有编辑密码则用当前只读密码 */
   const verifyOwnerPassword = async (pswd?: string) => {
     const inputHash = await sha256(pswd || '');
+    // 记下这次验证通过的口令：换解密口令时要用它把服务器上的密文重新密封
+    ownerPasswordRef.current = pswd || '';
     if (project.meta.hasPassword && project.meta.passwordHash) {
       return inputHash === project.meta.passwordHash;
     }
@@ -361,6 +370,7 @@ export default function SettingsPage() {
 
   const handleStartChangeViewPassword = () => {
     if (blockedByLock()) return;
+    ownerPasswordRef.current = '';
     if (!project.meta.viewPasswordHash) {
       setShowViewPasswordSection(true);
       return;
@@ -402,13 +412,18 @@ export default function SettingsPage() {
       return;
     }
     try {
-      await changeViewPassword(viewPassword);
-      showToast('只读密码设置成功！', 'success');
+      await changeViewPassword(viewPassword, ownerPasswordRef.current);
+      showToast(
+        !isTauri() && serverTarget?.kind === 'dir'
+          ? '只读密码已设置，本家谱的文字数据已在服务器上加密保存'
+          : '只读密码设置成功！',
+        'success'
+      );
       setViewPassword('');
       setConfirmViewPassword('');
       setShowViewPasswordSection(false);
-    } catch {
-      setMessage({ text: '只读密码设置失败，请重试', type: 'error' });
+    } catch (err) {
+      setMessage({ text: err instanceof Error ? err.message : '只读密码设置失败，请重试', type: 'error' });
     }
   };
 
@@ -419,7 +434,8 @@ export default function SettingsPage() {
     setDialog({
       show: true,
       title: '取消只读密码',
-      message: '确认取消只读密码吗？取消后任何人打开此家谱都会直接进入只读浏览。',
+      message:
+        '确认取消只读密码吗？取消后任何人都能直接打开此家谱，服务器上的文字数据也会改回明文保存，已存的历史版本将删除。',
       requirePassword: true,
       onConfirm: async (pswd?: string) => {
         if (!(await verifyOwnerPassword(pswd))) {
@@ -427,7 +443,7 @@ export default function SettingsPage() {
           return false;
         }
         try {
-          await changeViewPassword(null);
+          await changeViewPassword(null, pswd || ownerPasswordRef.current);
           showToast('已取消只读密码', 'success');
           setShowViewPasswordSection(false);
           return true;
@@ -753,7 +769,7 @@ export default function SettingsPage() {
             {activeTab === 'advanced' && (
               <>
                 {/* 密码设置卡片 */}
-                <div className="settings-section">
+                <div className="settings-section" id="password-section">
                   <div className="settings-section-title">密码设置</div>
 
                   <div className="password-status-bar">
@@ -866,7 +882,11 @@ export default function SettingsPage() {
                         <span className="status-icon">🔑</span>
                         <div className="status-text">
                           <strong>已设置只读密码</strong>
-                          <p>打开本家谱需要输入密码：只读密码仅可浏览，编辑密码可直接编辑。</p>
+                          <p>
+                            {isTauri() || serverTarget?.kind !== 'dir'
+                              ? '打开本家谱需要输入密码：只读密码仅可浏览，编辑密码可直接编辑。'
+                              : '打开本家谱必须输入此密码：家谱文字、历史版本与操作日志已用它加密保存在服务器，忘记后无法找回；编辑密码仍单独校验。'}
+                          </p>
                         </div>
                         <div className="password-actions-row" style={{ marginLeft: 'auto', display: 'flex', gap: '8px', flexShrink: 0 }}>
                           <button
@@ -890,7 +910,11 @@ export default function SettingsPage() {
                         <span className="status-icon">👁️</span>
                         <div className="status-text">
                           <strong>未设置只读密码</strong>
-                          <p>任何人打开本家谱都会直接进入只读浏览（编辑仍需编辑密码）。</p>
+                          <p>
+                            {isTauri() || serverTarget?.kind !== 'dir'
+                              ? '任何人打开本家谱都会直接进入只读浏览（编辑仍需编辑密码）。'
+                              : '任何人打开本家谱都能直接读到文字数据。设置只读密码后，家谱文字会以它加密保存（至少 8 位），照片视频仍按原样存放。'}
+                          </p>
                         </div>
                         <button
                           type="button"

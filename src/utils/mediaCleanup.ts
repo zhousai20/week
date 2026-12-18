@@ -10,8 +10,9 @@ import type { FamilyProject } from '../types';
 import { useFamilyStore } from '../store/familyStore';
 import { useMediaCleanupStore, type MediaCleanupState } from '../store/mediaCleanupStore';
 import { recordAuditLog, type AuditLogContext } from './auditLog';
-import type { ServerTarget } from './serverViewer';
+import { fetchArchiveBytes, type ServerTarget } from './serverViewer';
 import { yrjDecryptGcm, yrjEncryptGcm } from './yrjCrypto';
+import { ARCHIVE_DECRYPT_ERROR } from './archiveCrypto';
 
 const DATA_BASE = '/data/';
 const MAGIC = [0x59, 0x49, 0x52, 0x41, 0x4e, 0x4a, 0x49, 0x00]; // "YIRANJI\0"
@@ -211,11 +212,15 @@ async function runDirCleanup(
   await yieldToUi();
 
   // 已保存的工程数据：读取失败时取消清理，避免误删
-  const yrpRes = await fetch(base + 'project.yrp', { cache: 'no-store' });
-  if (!yrpRes.ok) {
-    throw new Error(`无法读取已保存的工程数据（HTTP ${yrpRes.status}），已取消清理`);
+  let yrpBytes: Uint8Array;
+  try {
+    yrpBytes = (await fetchArchiveBytes(base + 'project.yrp', target.name)).bytes;
+  } catch (err) {
+    if (err instanceof Error && err.message === ARCHIVE_DECRYPT_ERROR) {
+      throw new Error('该家谱已加密且本机没有解密口令，已取消清理。');
+    }
+    throw new Error('无法读取已保存的工程数据，已取消清理。');
   }
-  const yrpBytes = new Uint8Array(await yrpRes.arrayBuffer());
   if (!hasMagic(yrpBytes, YRP_MAGIC)) {
     throw new Error('已保存的工程数据文件头无效，已取消清理');
   }

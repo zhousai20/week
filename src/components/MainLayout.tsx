@@ -479,7 +479,7 @@ export default function MainLayout() {
               退出预览
             </button>
           </div>
-        ) : webLocked && (
+        ) : webLocked ? (
           <div className="web-lock-banner">
             <span className="web-lock-banner-icon">🔒</span>
             <div className="web-lock-banner-text">
@@ -493,7 +493,20 @@ export default function MainLayout() {
               </button>
             )}
           </div>
-        )}
+        ) : !isTauri() && serverTarget?.kind === 'dir' && !project?.meta.viewPasswordHash ? (
+          <div className="web-lock-banner">
+            <span className="web-lock-banner-icon">⚠️</span>
+            <div className="web-lock-banner-text">
+              该家谱尚未设置只读密码，服务器上的文字数据仍是明文：设置后家谱文字、历史版本与操作日志会用它加密保存。
+            </div>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => navigate('/settings#password-section')}
+            >
+              去设置只读密码
+            </button>
+          </div>
+        ) : null}
         <Outlet />
       </main>
 

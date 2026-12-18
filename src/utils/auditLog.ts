@@ -5,6 +5,8 @@
 //   - 单文件档案：/data/<档案名>.logs.json
 // 桌面版工作区：<工作区>/logs.json（并镜像一份到本地存储兜底）
 // 其它环境：浏览器本地存储
+// 服务器档案启用了文本加密（本机存有解密口令）时，日志同样密封写入，
+// 否则日志里的成员姓名与来源 IP 会成为密文档案旁边的明文泄露口。
 //
 // 每条记录包含：修改人、日期时间（ISO）、操作类型、内容、登录 IP、终端来源。
 
@@ -12,6 +14,8 @@ import type { ServerTarget } from './serverViewer';
 import { getOperatorName } from './appPrefs';
 import { isTauri, convertLocalSrc, writeBinaryFile } from './tauri';
 import { bytesToBase64 } from './yrjBrowser';
+import { fetchArchiveBytes } from './serverViewer';
+import { archivePassword, sealBytes } from './archiveCrypto';
 
 export const AUDIT_LOG_LIMIT = 3000;
 export const AUDIT_LOG_UPDATED_EVENT = 'week:audit-log-updated';
@@ -52,6 +56,8 @@ interface LogStorage {
   /** 服务器 URL 或 Tauri asset URL */
   url?: string;
   filePath?: string;
+  /** 服务器档案名（目录名/文件名），用于取本机保活的解密口令 */
+  targetName?: string;
   localKey: string;
   location: string;
 }
@@ -65,6 +71,7 @@ function resolveStorage(ctx: AuditLogContext): LogStorage {
         key: `server-dir:${target.name}`,
         kind: 'server',
         url: fileUrl,
+        targetName: target.name,
         localKey: `week_audit_logs_dir_${target.name}`,
         location: `家谱数据目录 ${target.name}/logs.json（${fileUrl}）`,
       };
@@ -74,6 +81,7 @@ function resolveStorage(ctx: AuditLogContext): LogStorage {
       key: `server-file:${target.name}`,
       kind: 'server',
       url: fileUrl,
+      targetName: target.name,
       localKey: `week_audit_logs_file_${target.name}`,
       location: `家谱数据目录 ${target.name}.logs.json（${fileUrl}）`,
     };
@@ -214,6 +222,12 @@ function sanitizeEntries(raw: unknown): AuditLogEntry[] {
 
 async function readFileText(storage: LogStorage): Promise<string | null> {
   if (!storage.url) return null;
+  if (storage.kind === 'server' && storage.targetName) {
+    // 服务器日志可能是密封的：fetchArchiveBytes 会用本机保活的解密口令自动解开
+    const { bytes } = await fetchArchiveBytes(storage.url, storage.targetName, undefined, true);
+    if (!bytes.length) return null;
+    return new TextDecoder().decode(bytes);
+  }
   const res = await fetch(storage.url, { cache: 'no-store' });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`读取日志失败（HTTP ${res.status}）`);
@@ -257,10 +271,21 @@ async function readEntries(storage: LogStorage): Promise<AuditLogEntry[]> {
 
 async function writeEntries(storage: LogStorage, payload: AuditLogFile): Promise<void> {
   if (storage.kind === 'server') {
+    const text = JSON.stringify(payload, null, 2);
+    // 本机存有该档案的解密口令即说明档案是密文的，日志一起密封，别留明文尾巴
+    const vault = storage.targetName ? archivePassword(storage.targetName) : '';
+    const body: BlobPart =
+      vault && storage.targetName
+        ? (await sealBytes(
+            storage.targetName,
+            new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>,
+            vault
+          )) as unknown as BlobPart
+        : text;
     const res = await fetch(storage.url as string, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload, null, 2),
+      headers: { 'Content-Type': vault ? 'application/octet-stream' : 'application/json' },
+      body,
     });
     if (!res.ok) throw new Error(`写入日志失败（HTTP ${res.status}）`);
     return;
