@@ -1,7 +1,7 @@
 {
   "name": "week",
   "private": true,
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "谱脉（Week）网页版 — 基于 React 与 Docker 部署的家谱管理应用。",
   "author": "Week",
   "license": "GPL-3.0-only",
