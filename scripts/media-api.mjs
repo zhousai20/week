@@ -4,20 +4,24 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { copyFile, link, lstat, mkdir, readFile, readdir, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { createGunzip } from 'node:zlib';
 
 const DATA_ROOT = path.resolve(process.env.YRJ_DATA_ROOT || '/data');
 const IPGEO_DIR = path.resolve(process.env.YRJ_IP2REGION_DIR || '/tmp/ip2region');
-const IPGEO_SEED_DIR = process.env.YRJ_IP2REGION_SEED_DIR || '/usr/local/node_modules/ip2region/data';
+const IPGEO_SEED_DIR = process.env.YRJ_IP2REGION_SEED_DIR || '/usr/local/share/ip2region-seeds';
 const IP2REGION_DATA_URL = (process.env.IP2REGION_DATA_URL || 'https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data').replace(/\/$/, '');
 const IPGEO_FILES = [
   { name: 'ip2region_v4.xdb', minSize: 1_000_000 },
   { name: 'ip2region_v6.xdb', minSize: 10_000_000 },
 ];
 const IPGEO_DOWNLOAD_TIMEOUT_MS = 600_000;
-const IPGEO_REFRESH_INTERVAL_MS = Math.max(60_000, Number(process.env.YRJ_IP2REGION_REFRESH_MS || 30 * 60 * 1000));
+// 地址库多久检查一次更新：数据本身变动不频繁，默认 3 小时一次，避免弱网环境反复重试占带宽
+const IPGEO_REFRESH_INTERVAL_MS = Math.max(60_000, Number(process.env.YRJ_IP2REGION_REFRESH_MS || 3 * 60 * 60 * 1000));
 const PORT = Number(process.env.YRJ_MEDIA_PORT || 8788);
 const MAX_INPUT = 2 * 1024 * 1024 * 1024;
 const FFMPEG_TIMEOUT = 45 * 60 * 1000;
@@ -580,8 +584,9 @@ function sweepJobs() {
 }
 
 // ---- IP 归属地离线查询（ip2region 双栈 xdb，Apache-2.0）----
-// xdb 不打包进镜像：每次容器启动时从官方源检查并下载最新版本到 IPGEO_DIR（默认 /tmp/ip2region），
-// 用 ETag / Last-Modified 避免重复下载；下载失败时沿用上次文件或降级返回空 label，不影响主服务。
+// 镜像内置的是 gzip 压缩种子（约 12 MB），启动时解压到 IPGEO_DIR（默认 /tmp/ip2region），
+// 离线/弱网也能立即查询；之后默认每 3 小时用 ETag / Last-Modified 检查官方源更新，
+// 下载失败时沿用种子解压出的文件，不影响主服务。
 let ipGeoQuery = null;
 
 const execFileAsync = promisify(execFile);
@@ -696,17 +701,27 @@ async function ensureIpGeoFile(file) {
   return true;
 }
 
+/** 把镜像内的 gzip 种子解压到 IPGEO_DIR：流式解压，避免把 37 MB 的 v6 库整体读进内存。
+ *  目标已存在且大小合理就跳过（保留上次下载的最新版本）；种子缺失或损坏时不阻断联网更新。 */
 async function seedIpGeoFiles() {
   for (const file of IPGEO_FILES) {
     const target = path.join(IPGEO_DIR, file.name);
     try {
-      await stat(target);
-    } catch {
-      try {
-        await copyFile(path.join(IPGEO_SEED_DIR, file.name), target);
-      } catch {
-        // 镜像内没有内置数据时仍尝试联网下载
-      }
+      const existing = await stat(target);
+      if (existing.size >= file.minSize) continue;
+      await rm(target, { force: true });
+    } catch {}
+    const seed = path.join(IPGEO_SEED_DIR, `${file.name}.gz`);
+    const tmp = `${target}.seed-${randomBytes(5).toString('hex')}`;
+    try {
+      await pipeline(createReadStream(seed), createGunzip(), createWriteStream(tmp));
+      const st = await stat(tmp);
+      if (st.size < file.minSize) throw new Error(`种子解压后异常过小（${st.size} 字节）`);
+      await rename(tmp, target);
+    } catch (err) {
+      await rm(tmp, { force: true }).catch(() => {});
+      // 旧镜像没有 gzip 种子（ENOENT）属正常降级，其余失败才提示
+      if (err?.code !== 'ENOENT') console.warn('ip2region seed failed:', file.name, errText(err));
     }
   }
 }
@@ -752,7 +767,7 @@ async function refreshIpGeo() {
   if (warnings.length) console.warn('ip2region update warnings:', warnings.join('; '));
 }
 
-// 启动后立即检查一次，之后定时重试（弱网首次超时也能在后续周期补齐更新）
+// 启动后立即检查一次，之后默认每 3 小时定时重试（弱网首次超时也能在后续周期补齐更新）
 let ipGeoRefreshing = false;
 async function refreshIpGeoOnce() {
   if (ipGeoRefreshing) return;

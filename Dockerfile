@@ -5,9 +5,14 @@ RUN npm config set registry https://registry.npmmirror.com && npm ci --no-audit 
 COPY . .
 RUN npm run build
 
-# IP 归属地纯 JS 读取器与内置双栈 xdb（约 48 MB，压缩进层后约 12 MB）：
-# 镜像内置一份数据保证离线/弱网可立即查询，容器启动后后台尝试更新到 /tmp/ip2region
-RUN npm install --no-audit --no-fund --prefix /app/ipgeo ip2region@4.0.1
+# IP 归属地纯 JS 读取器 + gzip 压缩的双栈 xdb 种子（48 MB → 约 12 MB）：
+# 镜像内置压缩数据保证离线/弱网可立即查询，容器启动时解压到 /tmp/ip2region，
+# 之后后台检查更新（默认每 3 小时一次）
+RUN npm install --no-audit --no-fund --prefix /app/ipgeo ip2region@4.0.1 \
+ && mkdir -p /app/ipgeo/seed \
+ && for f in ip2region_v4.xdb ip2region_v6.xdb; do \
+      gzip -9 -c "/app/ipgeo/node_modules/ip2region/data/$f" > "/app/ipgeo/seed/$f.gz"; \
+    done
 
 FROM nginx:alpine
 # worker 以 root 运行，才能对挂载进来的数据目录执行 WebDAV PUT 写入
@@ -22,12 +27,13 @@ RUN mkdir -p /data
 RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories && apk add --no-cache curl ffmpeg nodejs libheif-tools libheif-jpeg libheif-libde265
 COPY scripts/media-api.mjs /usr/local/bin/media-api.mjs
 COPY scripts/docker-start.sh /usr/local/bin/docker-start.sh
-# 只拷读取器代码、许可与内置数据，运行时更新写入 /tmp/ip2region
+# 只拷读取器代码、许可与 gzip 种子，运行时解压/更新都写入 /tmp/ip2region
 COPY --from=build /app/ipgeo/node_modules/ip2region/dist /usr/local/node_modules/ip2region/dist
 COPY --from=build /app/ipgeo/node_modules/ip2region/package.json /usr/local/node_modules/ip2region/package.json
 COPY --from=build /app/ipgeo/node_modules/ip2region/LICENSE /usr/local/node_modules/ip2region/LICENSE
-COPY --from=build /app/ipgeo/node_modules/ip2region/data /usr/local/node_modules/ip2region/data
-ENV IP2REGION_DATA_URL=https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data
+COPY --from=build /app/ipgeo/seed/ /usr/local/share/ip2region-seeds/
+ENV IP2REGION_DATA_URL=https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data \
+    YRJ_IP2REGION_SEED_DIR=/usr/local/share/ip2region-seeds
 RUN chmod +x /usr/local/bin/docker-start.sh
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
