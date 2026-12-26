@@ -17,6 +17,7 @@ const IPGEO_FILES = [
   { name: 'ip2region_v6.xdb', minSize: 10_000_000 },
 ];
 const IPGEO_DOWNLOAD_TIMEOUT_MS = 600_000;
+const IPGEO_REFRESH_INTERVAL_MS = Math.max(60_000, Number(process.env.YRJ_IP2REGION_REFRESH_MS || 30 * 60 * 1000));
 const PORT = Number(process.env.YRJ_MEDIA_PORT || 8788);
 const MAX_INPUT = 2 * 1024 * 1024 * 1024;
 const FFMPEG_TIMEOUT = 45 * 60 * 1000;
@@ -585,48 +586,95 @@ let ipGeoQuery = null;
 
 const execFileAsync = promisify(execFile);
 
+async function curlIpGeo(url, tmp, headersPath, resume, conditionalHeaders) {
+  const args = [
+    '-fsSL', '--connect-timeout', '20', '--max-time', '600',
+    '-D', headersPath, '-o', tmp,
+  ];
+  if (resume) args.push('-C', '-');
+  for (const h of conditionalHeaders) args.push('-H', h);
+  args.push(url);
+  await execFileAsync('curl', args, { timeout: IPGEO_DOWNLOAD_TIMEOUT_MS + 30_000 });
+  const text = await readFile(headersPath, 'utf8');
+  const blocks = text.split(/\r?\n\r?\n/).filter(Boolean);
+  const last = blocks[blocks.length - 1] || '';
+  const m = last.match(/^HTTP\/[\d.]+\s+(\d{3})/m);
+  return { status: m ? Number(m[1]) : 200, headerText: last };
+}
+
 async function ensureIpGeoFile(file) {
   const target = path.join(IPGEO_DIR, file.name);
   const tmp = `${target}.part`;
+  const headersPath = `${target}.headers`;
+  const partEtagPath = `${tmp}.etag`;
   const metaPath = path.join(IPGEO_DIR, `${file.name}.meta.json`);
   let meta = {};
   try { meta = JSON.parse(await readFile(metaPath, 'utf8')); } catch {}
   const url = `${IP2REGION_DATA_URL}/${file.name}`;
-  let status = 200;
   let headerText = '';
+
+  // 断点续传：仅在 .part 及其 ETag 都有效时续传，避免把两个版本拼在一起
+  let partSize = 0;
+  try { partSize = (await stat(tmp)).size; } catch {}
+  const partEtag = partSize ? (await readFile(partEtagPath, 'utf8').catch(() => '')) : '';
+  let resume = partSize > 0 && !!partEtag;
+  if (!resume) {
+    await rm(tmp, { force: true });
+    await rm(partEtagPath, { force: true });
+  }
 
   // 优先用 curl：原生遵循 HTTP(S)_PROXY 等代理环境变量，适合 NAS/代理环境；
   // 无 curl 时退回 Node 内置 fetch。
   let useFetch = false;
-  try {
-    const args = [
-      '-fsSL', '--connect-timeout', '20', '--max-time', '600',
-      '--retry', '2', '--retry-delay', '2',
-      '-D', `${target}.headers`, '-o', tmp,
-    ];
-    if (meta.etag) args.push('-H', `If-None-Match: ${meta.etag}`);
-    if (meta.lastModified) args.push('-H', `If-Modified-Since: ${meta.lastModified}`);
-    args.push(url);
-    await execFileAsync('curl', args, { timeout: IPGEO_DOWNLOAD_TIMEOUT_MS + 30_000 });
-    headerText = await readFile(`${target}.headers`, 'utf8');
-    const m = headerText.match(/^HTTP\/[\d.]+\s+(\d{3})/m);
-    status = m ? Number(m[1]) : 200;
-  } catch (err) {
-    if (err?.code === 'ENOENT') useFetch = true;
-    else throw err;
+  let completed = false;
+  for (let attempt = 0; attempt < 2 && !completed; attempt++) {
+    const cond = [];
+    if (!resume) {
+      if (meta.etag) cond.push(`If-None-Match: ${meta.etag}`);
+      if (meta.lastModified) cond.push(`If-Modified-Since: ${meta.lastModified}`);
+    }
+    try {
+      const r = await curlIpGeo(url, tmp, headersPath, resume, cond);
+      headerText = r.headerText;
+      if (r.status === 304) {
+        await rm(tmp, { force: true });
+        await rm(partEtagPath, { force: true });
+        await rm(headersPath, { force: true });
+        return false;
+      }
+      if (r.status < 200 || r.status >= 300) throw new Error(`HTTP ${r.status}`);
+      const etag = (headerText.match(/^etag:\s*(.+)$/im) || [])[1]?.trim() || '';
+      // 续传中途远端换了版本：丢弃旧片段，重新完整下载
+      if (resume && etag && partEtag && etag !== partEtag) {
+        resume = false;
+        await rm(tmp, { force: true });
+        await rm(partEtagPath, { force: true });
+        continue;
+      }
+      const st = await stat(tmp);
+      if (st.size < file.minSize) throw new Error(`文件异常过小（${st.size} 字节）`);
+      await rename(tmp, target);
+      await rm(partEtagPath, { force: true });
+      await rm(headersPath, { force: true });
+      completed = true;
+    } catch (err) {
+      const failedHeaders = await readFile(headersPath, 'utf8').catch(() => '');
+      await rm(headersPath, { force: true });
+      if (err?.code === 'ENOENT') { useFetch = true; break; }
+      // 超时或 416（Range 不满足）：记录当前片段的 ETag 供下次续传，并完整重试一次
+      const failedEtag = (failedHeaders.match(/^etag:\s*(.+)$/im) || [])[1]?.trim() || partEtag;
+      if (failedEtag) await writeFile(partEtagPath, failedEtag).catch(() => {});
+      if (resume && attempt === 0) {
+        resume = false;
+        await rm(tmp, { force: true });
+        await rm(partEtagPath, { force: true });
+        continue;
+      }
+      throw err;
+    }
   }
 
-  if (!useFetch) {
-    await rm(`${target}.headers`, { force: true });
-    if (status === 304) {
-      await rm(tmp, { force: true });
-      return false;
-    }
-    if (status < 200 || status >= 300) throw new Error(`HTTP ${status}`);
-    const st = await stat(tmp);
-    if (st.size < file.minSize) throw new Error(`文件异常过小（${st.size} 字节）`);
-    await rename(tmp, target);
-  } else {
+  if (!completed && useFetch) {
     const headers = {};
     if (meta.etag) headers['If-None-Match'] = meta.etag;
     if (meta.lastModified) headers['If-Modified-Since'] = meta.lastModified;
@@ -638,7 +686,9 @@ async function ensureIpGeoFile(file) {
     await writeFile(tmp, buf);
     await rename(tmp, target);
     headerText = [...res.headers].map(([k, v]) => `${k}: ${v}`).join('\n');
+    completed = true;
   }
+  if (!completed) throw new Error('下载未完成');
 
   const etag = (headerText.match(/^etag:\s*(.+)$/im) || [])[1]?.trim() || '';
   const lastModified = (headerText.match(/^last-modified:\s*(.+)$/im) || [])[1]?.trim() || '';
@@ -702,9 +752,22 @@ async function refreshIpGeo() {
   if (warnings.length) console.warn('ip2region update warnings:', warnings.join('; '));
 }
 
-const ipGeoReady = refreshIpGeo().catch((err) => {
-  console.warn('ip2region unavailable, /ip-geo returns empty label:', err?.message || err);
-});
+// 启动后立即检查一次，之后定时重试（弱网首次超时也能在后续周期补齐更新）
+let ipGeoRefreshing = false;
+async function refreshIpGeoOnce() {
+  if (ipGeoRefreshing) return;
+  ipGeoRefreshing = true;
+  try {
+    await refreshIpGeo();
+  } catch (err) {
+    console.warn('ip2region refresh failed:', err?.message || err);
+  } finally {
+    ipGeoRefreshing = false;
+  }
+}
+const ipGeoReady = refreshIpGeoOnce();
+const ipGeoTimer = setInterval(() => { void refreshIpGeoOnce(); }, IPGEO_REFRESH_INTERVAL_MS);
+ipGeoTimer.unref?.();
 
 /** 把 xdb 的 region 文本精简为「省 · 市」（国内）或「国家」（国外），0/空字段视为未知 */
 function formatIpGeoLabel(region) {
