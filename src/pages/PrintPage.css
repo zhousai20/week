@@ -392,6 +392,15 @@
   overflow: hidden;
 }
 
+/* 欧式：条目等分带内剩余宽度、行传列可伸展，保证横带铺满整半页 */
+.zp-band-oushi .zp-band-cols > .zp-entry {
+  flex: 1 1 auto;
+}
+
+.zp-band-oushi .zp-bio-col {
+  max-width: none;
+}
+
 /* ============ 苏式（复刻 苏式-1 样张）：纵向吊线骨架 + 行传挂靠 ============ */
 /* 半页视口：右缘世代签轨，内部画布整卷平移裁切 */
 .zp-su2 {
